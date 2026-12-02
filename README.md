@@ -92,7 +92,7 @@ const { DrawerInstanceProvider: ConfirmSheetProvider } = createDrawer({ side: 'b
 
 ## Content-driven sizing
 
-By default the panel is a fixed `height`/`width`. Pass `contentSize` to size it to its content's natural size along the main axis instead, and it'll smoothly animate as that natural size changes (e.g. swapping to differently-sized content while open). `height`/`width` still matter as the pre-measurement placeholder: the size used for the very first render, before the content's natural size has been measured.
+By default the panel is a fixed `height`/`width`. Pass `contentSize` to size it to its content's natural size along the main axis instead, and it'll smoothly animate as that natural size changes (e.g. swapping to differently-sized content while open). `height`/`width` still matter as the pre-measurement placeholder: the size used for the very first render, before the content's natural size has been measured. A change under a point is ignored (Android's pixel snapping can flip content a pixel taller and shorter as the panel moves), so the panel settles instead of resizing for good.
 
 This isn't sheet-specific: the main axis is whichever one `side` uses, so it works the same way for a `left`/`right` drawer sizing itself to its content's natural *width* as it does for a `top`/`bottom` sheet sizing to height.
 

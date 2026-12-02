@@ -297,6 +297,29 @@ describe('Drawer', () => {
       expect(translateOffset.value).toBe(120)
     })
 
+    it("ignores a pixel's flip back and forth (Android's pixel snapping), even across a half point, and takes a real change", () => {
+      const onMeasure = jest.fn()
+
+      renderDrawer(
+        <Drawer contentSize height={300} onClose={jest.fn()} onMeasure={onMeasure} open={false} side='bottom' translateOffset={sharedValue(0)}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      const contentCall = MockView.mock.calls.find((call) => typeof call[0].onLayout === 'function')
+      const layout = (height: number) => act(() => contentCall![0].onLayout({ nativeEvent: { layout: { height, width: 0 } } }))
+
+      // 543 and 542 px at 2.625 px a point: 206.86 and 206.48 points, which round to 207 and 206.
+      layout(206.85714721679688)
+      layout(206.4761962890625)
+      layout(206.85714721679688)
+      expect(onMeasure.mock.calls).toEqual([[207]])
+
+      // A real change (a line more of content) still goes through.
+      layout(240.1)
+      expect(onMeasure).toHaveBeenLastCalledWith(240)
+    })
+
     it('measures width instead of height for a horizontal (left/right) drawer: contentSize is not height-specific', () => {
       const onMeasure = jest.fn()
       const translateOffset = sharedValue(0)

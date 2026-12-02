@@ -314,10 +314,19 @@ export const Drawer = ({ backdropOpacity = 0.45, blockingBackdrop = true, blur, 
   // deliberately being skipped on a no-op call, so re-deriving the comparison from it would still
   // see the same (unchanged) value next time regardless - the ref is what actually remembers what
   // was last committed.
+  //
+  // A change under a point is skipped too, measured raw against the raw size last committed, since
+  // rounding alone splits a pixel that straddles a half point. Android snaps layout to whole pixels by
+  // absolute position, so as the panel resizes its content's top lands a fraction of a pixel lower or
+  // higher and the content comes back a pixel taller or shorter; HowBig's sheet flipped between 542 and
+  // 543 px (206.48 and 206.86 points at 2.625 per point, which round to 206 and 207), each flip resized
+  // the panel, and the panel never stopped animating: a busy UI thread with nothing touched (seen on an
+  // LG Stylo 6, 2026-12-02).
   const handleLayout = (event: LayoutChangeEvent) => {
-    const measured = Math.round(vertical ? event.nativeEvent.layout.height : event.nativeEvent.layout.width)
-    if (lastMeasuredRef.current === measured) return
-    lastMeasuredRef.current = measured
+    const raw = vertical ? event.nativeEvent.layout.height : event.nativeEvent.layout.width
+    if (lastMeasuredRef.current !== null && Math.abs(raw - lastMeasuredRef.current) < 1) return
+    lastMeasuredRef.current = raw
+    const measured = Math.round(raw)
     setMeasuredSize(measured)
     onMeasure?.(measured)
   }
