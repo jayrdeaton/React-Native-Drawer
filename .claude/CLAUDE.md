@@ -15,7 +15,7 @@ npm run lint         # ESLint
 npm run fix          # ESLint --fix
 npm run build        # tsup, outputs CJS + ESM + types to dist/
 npm run build:watch  # tsup --watch
-npm test             # Jest (163 tests)
+npm test             # Jest (181 tests)
 npm run test:watch   # Jest in watch mode
 npm run typecheck    # TypeScript type check (tsc --noEmit)
 npm run verify       # lint + test + typecheck + build, in that order
@@ -67,7 +67,7 @@ src/
 From `src/index.ts`:
 
 - `createDrawer`, `combineDrawerProviders` - the factory and its multi-drawer nesting helper; `CreateDrawerOptions`, `CreateDrawerResult`, `DrawerActions`, `DrawerInstanceProviderComponent`, `DrawerInstanceProviderProps` (types)
-- `Drawer`, `DrawerProps` - the underlying panel component, for consumers who want to drive it directly instead of through `createDrawer()`
+- `Drawer`, `DrawerProps` - the underlying panel component, for consumers who want to drive it directly instead of through `createDrawer()`. Its `peek` (px left on screen while closed) and `onOpen` (called when the handle is dragged open from the peek) make a resting peek: closing returns to it, no dimming or backdrop touches at it, the handle stays live there, and the content drags the panel too (`contentGesture`, a second copy of the handle's drag; a tap still reaches the content) (`geometry.ts`'s `getPeekOffset`). `createDrawer()` takes `peek` too (and per mount), turns its edge swipe off for it and keeps `isVisible` true
 - `DrawerEdgeSwipe`, `DrawerEdgeSwipeProps` - the underlying edge-swipe-to-open strip
 - `configureDrawer`, `getDrawerConfig`, `DrawerProvider` - one-time app-wide peer-module injection (auto-paper blur support); `DrawerConfig`, `DrawerProviderProps`, `AutoPaperModule` (types)
 - `useDrawerSize`, `DrawerSize` - the hook every piece above resolves its geometry with (capped at the window size), for seeding a standalone `Drawer`'s `translateOffset` at `closedOffset` and sizing content to the panel's `effectiveSize`

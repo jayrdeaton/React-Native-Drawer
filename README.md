@@ -75,6 +75,7 @@ A few more options, settable at `createDrawer()` (a fixed default) and overridab
 - **`blockingBackdrop`** (default `true`): whether the backdrop intercepts touches while the panel is open. The dimming/blur visual is unaffected either way; setting it to `false` only stops the backdrop from swallowing touches, so sibling content behind/around the panel stays reachable while it's open (tap-to-dismiss via the backdrop stops working in that mode: `dismissible`'s handle or your own close button take over).
 - **`backdropOpacity`** (default `0.45`): peak backdrop opacity once the panel is fully open, scaled down as it slides toward closed. `0` renders no dimming at all, leaving whatever's behind the panel fully visible. Independent of `blockingBackdrop`: a panel can stay undimmed and still block touches, or vice versa.
 - **`contentSize`** (default `false`): see [Content-driven sizing](#content-driven-sizing) below.
+- **`peek`** (default `0`): see [Resting peek](#resting-peek) below.
 - **`closeOnBackPress`** (default `true`): whether the Android hardware back button closes the drawer while it's open, instead of falling through to whatever's behind it (a screen, a navigator). No-op on iOS/web, where that back-press event never fires.
 - **`zIndex`** (default `50`): see [Stacking multiple drawers](#stacking-multiple-drawers) below.
 
@@ -116,6 +117,18 @@ const style = useAnimatedStyle(() => ({ paddingTop: expandProgress.value * inset
 ```
 
 Always a flat `1` while open when there's no `maxHeight`/`maxWidth` (rest already is the full extent, same as the handle-drag behavior above).
+
+## Resting peek
+
+Pass `peek` (px) to keep part of the panel on screen while it's closed, like a maps app's bottom sheet showing a summary bar until it's pulled up:
+
+```tsx
+const { DrawerInstanceProvider: SheetProvider, useDrawer: useSheet } = createDrawer({ side: 'bottom', height: 320, peek: 88 })
+```
+
+Closed, this sheet rests with its top 88px showing instead of sliding off screen. While it peeks there's no dimming and the backdrop doesn't catch touches, so whatever's behind the sheet stays fully usable; the peeking part of `content` (the edge nearest the open side: a bottom sheet's top, a left drawer's right edge) takes touches as usual, so a summary there can call `open()` on a tap. The drag handle stays live at the peek, and the panel's content drags it too, open or peeking, since what peeks is what people reach for: dragging open past a third of the way, or flinging, opens the drawer, and anything short of that springs back. The content's drag only takes over once a finger has moved 10px along the axis, so taps still reach it (a summary that calls `open()`, a button). Without a peek, content stays free of the panel's gestures as always. Closing, by `close()`, the backdrop or the handle, comes back to the peek rather than off screen, and the handle can't drag it shut past the peek either.
+
+A drawer with a peek is never off screen, so `isVisible` is always `true` for it. Its edge swipe is off too: the peeking panel is the way in. Lay out `content` with what should show at rest nearest the open side, since that's the part that peeks. Settable at `createDrawer()` and overridable per mount, like the options above; on a standalone `Drawer`, pass `peek` along with `onOpen`, which the handle calls when a drag commits open (the parent owns `open`, so it flips it).
 
 ## Safe area
 

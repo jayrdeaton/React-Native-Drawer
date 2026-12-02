@@ -1214,4 +1214,196 @@ describe('Drawer', () => {
       expect(flattenStyle(handleStripCall()?.[0].style).zIndex).toBe(202)
     })
   })
+
+  describe('peek', () => {
+    const verticalEvent = (translationY: number, velocityY: number) => ({ translationX: 0, translationY, velocityX: 0, velocityY })
+
+    it('rests at the peek while closed, not off screen', () => {
+      const translateOffset = sharedValue(300)
+      renderDrawer(
+        <Drawer height={300} onClose={jest.fn()} open={false} peek={80} side='bottom' translateOffset={translateOffset}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      // 300 (the panel) - 80 (still showing) = 220.
+      expect(translateOffset.value).toBe(220)
+    })
+
+    it('closes back to the peek', () => {
+      const translateOffset = sharedValue(0)
+      const { rerender } = renderDrawer(
+        <Drawer height={300} onClose={jest.fn()} open peek={80} side='bottom' translateOffset={translateOffset}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+      expect(translateOffset.value).toBe(0)
+
+      rerender(
+        <Drawer height={300} onClose={jest.fn()} open={false} peek={80} side='bottom' translateOffset={translateOffset}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      expect(translateOffset.value).toBe(220)
+    })
+
+    it('leaves what is behind it undimmed and reachable at the peek', () => {
+      renderDrawer(
+        <Drawer height={300} onClose={jest.fn()} open={false} peek={80} side='bottom' translateOffset={sharedValue(220)}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      expect(flattenStyle(backdropTintCall()?.style).opacity).toBe(0)
+      expect(backdropCall()?.pointerEvents).toBe('none')
+    })
+
+    it('dims fully once open, as without a peek', () => {
+      renderDrawer(
+        <Drawer backdropOpacity={0.4} height={300} onClose={jest.fn()} open peek={80} side='bottom' translateOffset={sharedValue(0)}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      expect(flattenStyle(backdropTintCall()?.style).opacity).toBeCloseTo(0.4, 9)
+    })
+
+    it('keeps the handle live at the peek, and opens when it is dragged a third of the way open', () => {
+      const onClose = jest.fn()
+      const onOpen = jest.fn()
+      const translateOffset = sharedValue(220)
+      renderDrawer(
+        <Drawer height={300} onClose={onClose} onOpen={onOpen} open={false} peek={80} side='bottom' translateOffset={translateOffset}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      const { enabled, onStart, onUpdate, onEnd } = lastGesture()
+      expect(enabled).toBe(true)
+      expect(handleStripStyle().pointerEvents).toBe('auto')
+      onStart?.()
+      // 100 of the 220px from the peek to open: past a third.
+      onUpdate?.(verticalEvent(-100, 0))
+      expect(translateOffset.value).toBe(120)
+      onEnd?.(verticalEvent(-100, 0))
+
+      expect(translateOffset.value).toBe(0)
+      expect(onOpen).toHaveBeenCalledTimes(1)
+      expect(onClose).not.toHaveBeenCalled()
+    })
+
+    it('opens on a fast flick up from the peek, however short', () => {
+      const onOpen = jest.fn()
+      const translateOffset = sharedValue(220)
+      renderDrawer(
+        <Drawer height={300} onClose={jest.fn()} onOpen={onOpen} open={false} peek={80} side='bottom' translateOffset={translateOffset}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      const { onStart, onUpdate, onEnd } = lastGesture()
+      onStart?.()
+      onUpdate?.(verticalEvent(-20, -1200))
+      onEnd?.(verticalEvent(-20, -1200))
+
+      expect(onOpen).toHaveBeenCalledTimes(1)
+    })
+
+    it('springs back to the peek when the drag up is short and slow', () => {
+      const onOpen = jest.fn()
+      const translateOffset = sharedValue(220)
+      renderDrawer(
+        <Drawer height={300} onClose={jest.fn()} onOpen={onOpen} open={false} peek={80} side='bottom' translateOffset={translateOffset}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      const { onStart, onUpdate, onEnd } = lastGesture()
+      onStart?.()
+      onUpdate?.(verticalEvent(-30, 0))
+      onEnd?.(verticalEvent(-30, 0))
+
+      expect(translateOffset.value).toBe(220)
+      expect(onOpen).not.toHaveBeenCalled()
+    })
+
+    it('cannot be dragged further shut than the peek', () => {
+      const translateOffset = sharedValue(220)
+      renderDrawer(
+        <Drawer height={300} onClose={jest.fn()} open={false} peek={80} side='bottom' translateOffset={translateOffset}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      const { onStart, onUpdate } = lastGesture()
+      onStart?.()
+      onUpdate?.(verticalEvent(100, 0))
+
+      expect(translateOffset.value).toBe(220)
+    })
+
+    it('closes to the peek, not off screen, when dragged a third of the way shut', () => {
+      const onClose = jest.fn()
+      const onOpen = jest.fn()
+      const translateOffset = sharedValue(0)
+      renderDrawer(
+        <Drawer height={300} onClose={onClose} onOpen={onOpen} open peek={80} side='bottom' translateOffset={translateOffset}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      const { onStart, onUpdate, onEnd } = lastGesture()
+      onStart?.()
+      onUpdate?.(verticalEvent(100, 0))
+      onEnd?.(verticalEvent(100, 0))
+
+      expect(translateOffset.value).toBe(220)
+      expect(onClose).toHaveBeenCalledTimes(1)
+      expect(onOpen).not.toHaveBeenCalled()
+    })
+
+    it('drags by its content too, so the peeking part itself can be pulled open', () => {
+      const onOpen = jest.fn()
+      const translateOffset = sharedValue(220)
+      renderDrawer(
+        <Drawer height={300} onClose={jest.fn()} onOpen={onOpen} open={false} peek={80} side='bottom' translateOffset={translateOffset}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      // Backdrop tap first, then the content's drag, then the handle's (last).
+      const calls = MockGestureDetector.mock.calls
+      const content = (calls[calls.length - 2][0].gesture as MockedGesture).__getHandlers()
+      expect(content.enabled).toBe(true)
+      content.onStart?.()
+      content.onUpdate?.(verticalEvent(-100, 0))
+      content.onEnd?.(verticalEvent(-100, 0))
+
+      expect(translateOffset.value).toBe(0)
+      expect(onOpen).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves content free of the panel gestures without a peek', () => {
+      renderDrawer(
+        <Drawer height={300} onClose={jest.fn()} open side='bottom' translateOffset={sharedValue(0)}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      // Just the backdrop tap and the handle.
+      expect(MockGestureDetector.mock.calls.length).toBe(2)
+    })
+
+    it('keeps the handle out of reach while closed without a peek, as before', () => {
+      renderDrawer(
+        <Drawer height={300} onClose={jest.fn()} open={false} side='bottom' translateOffset={sharedValue(300)}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      expect(lastGesture().enabled).toBe(false)
+      expect(handleStripStyle().pointerEvents).toBe('none')
+    })
+  })
 })

@@ -1,4 +1,4 @@
-import { clampToWindow, getClosedOffset, getExpandProgress, getOpenDirection, isVerticalSide } from '../geometry'
+import { clampToWindow, getClosedOffset, getExpandProgress, getOpenDirection, getPeekOffset, isVerticalSide } from '../geometry'
 
 describe('isVerticalSide', () => {
   it('returns true for top and bottom', () => {
@@ -93,5 +93,20 @@ describe('getExpandProgress', () => {
 
   it('clamps to 1 for an overshoot past fully expanded', () => {
     expect(getExpandProgress(-10, 100)).toBe(1)
+  })
+})
+
+describe('getPeekOffset', () => {
+  it('leaves `peek` px of the panel on screen, on every side', () => {
+    expect(getPeekOffset('bottom', 300, 80)).toBe(220)
+    expect(getPeekOffset('right', 300, 80)).toBe(220)
+    expect(getPeekOffset('top', 300, 80)).toBe(-220)
+    expect(getPeekOffset('left', 300, 80)).toBe(-220)
+  })
+
+  it('is the closed offset with no peek, and fully open with a peek as big as the panel', () => {
+    expect(getPeekOffset('bottom', 300, 0)).toBe(getClosedOffset('bottom', 300))
+    expect(getPeekOffset('bottom', 300, -20)).toBe(300)
+    expect(getPeekOffset('bottom', 300, 400)).toBe(0)
   })
 })

@@ -4,7 +4,7 @@ import { type SharedValue, useDerivedValue, useSharedValue } from 'react-native-
 
 import { Drawer } from './Drawer'
 import { DrawerEdgeSwipe } from './DrawerEdgeSwipe'
-import { type DrawerDimension, type DrawerSide, getOpenDirection, isVerticalSide } from './geometry'
+import { type DrawerDimension, type DrawerSide, getOpenDirection, getPeekOffset, isVerticalSide } from './geometry'
 import { useDrawerSize } from './useDrawerSize'
 
 export type DrawerActions = {
@@ -25,7 +25,8 @@ export type DrawerActions = {
   // True from open() through the full close animation, only dropping to false once the panel has
   // actually finished sliding away, unlike isOpen, which flips the instant close() is called. For
   // anything that needs to stay above/alongside the panel for as long as it's visually on screen
-  // (e.g. a FAB row portaled above it) rather than disappearing the moment closing starts.
+  // (e.g. a FAB row portaled above it) rather than disappearing the moment closing starts. Always true
+  // for a drawer with a peek, which never leaves the screen.
   isVisible: boolean
   open: () => void
 }
@@ -52,6 +53,10 @@ export type CreateDrawerOptions = {
   maxHeight?: DrawerDimension
   // The maxWidth mirror of maxHeight, for `left`/`right` drawers.
   maxWidth?: DrawerDimension
+  // See Drawer's own peek doc: how much of the panel, in px, stays on screen while closed. Dragging its
+  // handle open, or calling open() (say from a tap on the peeking summary), opens it; closing comes
+  // back to the peek. The edge swipe is off for a drawer with a peek: the peeking panel is the way in.
+  peek?: number
   showHandle?: boolean
   side?: DrawerSide
   width?: DrawerDimension
@@ -82,6 +87,8 @@ export type DrawerInstanceProviderProps = {
   dismissible?: boolean
   // Lets a screen temporarily suppress the edge-swipe gesture (e.g. while another drawer is open).
   enabled?: boolean
+  // Overrides the peek passed to createDrawer() (if any) for this mount.
+  peek?: number
   // Overrides the showHandle passed to createDrawer() (if any) for this mount.
   showHandle?: boolean
   // Overrides the zIndex passed to createDrawer() (if any) for this mount.
@@ -97,7 +104,7 @@ const noop = () => {}
 
 // One call per drawer instance: each gets its own Context, so a left nav drawer and a right
 // settings drawer (say) stay fully independent without a stringly-typed id to keep them apart.
-export const createDrawer = ({ backdropOpacity: factoryBackdropOpacity, blockingBackdrop: factoryBlockingBackdrop, blur: factoryBlur, closeOnBackPress: factoryCloseOnBackPress, contentSize: factoryContentSize, dismissible: factoryDismissible, edgeInset = 0, height = 300, maxHeight, maxWidth, showHandle: factoryShowHandle, side = 'left', width = 300, zIndex: factoryZIndex }: CreateDrawerOptions = {}): CreateDrawerResult => {
+export const createDrawer = ({ backdropOpacity: factoryBackdropOpacity, blockingBackdrop: factoryBlockingBackdrop, blur: factoryBlur, closeOnBackPress: factoryCloseOnBackPress, contentSize: factoryContentSize, dismissible: factoryDismissible, edgeInset = 0, height = 300, maxHeight, maxWidth, peek: factoryPeek, showHandle: factoryShowHandle, side = 'left', width = 300, zIndex: factoryZIndex }: CreateDrawerOptions = {}): CreateDrawerResult => {
   // Static, non-reactive stand-in for the default context value only (before any real Provider has
   // mounted) - same reasoning as the plain `noop` functions alongside it.
   const defaultExpandProgress = { value: 1 } as SharedValue<number>
@@ -107,11 +114,13 @@ export const createDrawer = ({ backdropOpacity: factoryBackdropOpacity, blocking
   const maxSize = vertical ? maxHeight : maxWidth
   const closeDirection = -getOpenDirection(side)
 
-  const DrawerInstanceProvider = ({ backdropOpacity: backdropOpacityOverride, blockingBackdrop: blockingBackdropOverride, blur: blurOverride, children, closeOnBackPress: closeOnBackPressOverride, content, contentSize: contentSizeOverride, dismissible: dismissibleOverride, enabled = true, showHandle: showHandleOverride, zIndex: zIndexOverride }: DrawerInstanceProviderProps): JSX.Element => {
+  const DrawerInstanceProvider = ({ backdropOpacity: backdropOpacityOverride, blockingBackdrop: blockingBackdropOverride, blur: blurOverride, children, closeOnBackPress: closeOnBackPressOverride, content, contentSize: contentSizeOverride, dismissible: dismissibleOverride, enabled = true, peek: peekOverride, showHandle: showHandleOverride, zIndex: zIndexOverride }: DrawerInstanceProviderProps): JSX.Element => {
+    const peek = peekOverride ?? factoryPeek ?? 0
     const [isOpen, setIsOpen] = useState(false)
     // Starts in lockstep with isOpen (both false) and stays true past isOpen turning false, until
     // Drawer's onClosed reports the outro spring has actually settled: see the isVisible field above.
-    const [isVisible, setIsVisible] = useState(false)
+    // A peeking panel is never off screen, so it's always visible.
+    const [isVisible, setIsVisible] = useState(peek > 0)
     const [measuredSize, setMeasuredSize] = useState<number | null>(null)
     const backdropOpacity = backdropOpacityOverride ?? factoryBackdropOpacity ?? 0.45
     const blur = blurOverride ?? factoryBlur
@@ -132,8 +141,8 @@ export const createDrawer = ({ backdropOpacity: factoryBackdropOpacity, blocking
     // createDrawer needs it directly - both for translateOffset's own initial seed, and restOffset
     // for expandProgress below. contentSize never gets a maxSize (mirrors Drawer's own
     // contentSize-has-no-expand-ceiling rule), so expandProgress is always a flat 1 there too.
-    const { closedOffset, restOffset } = useDrawerSize(side, effectiveSize, contentSize ? undefined : maxSize, edgeInset)
-    const translateOffset = useSharedValue(closedOffset)
+    const { maxEffectiveSize, restOffset } = useDrawerSize(side, effectiveSize, contentSize ? undefined : maxSize, edgeInset)
+    const translateOffset = useSharedValue(getPeekOffset(side, maxEffectiveSize, peek))
     // See DrawerActions' own doc comment for what this computes, and geometry.ts's getExpandProgress
     // (kept in sync, tested there directly) for the same formula explained in more depth. Inlined
     // rather than calling that shared helper: react-native-worklets (Reanimated 4+) only forwards a
@@ -181,8 +190,8 @@ export const createDrawer = ({ backdropOpacity: factoryBackdropOpacity, blocking
     return (
       <DrawerActionsContext.Provider value={actions}>
         {children}
-        <DrawerEdgeSwipe edgeInset={edgeInset} enabled={enabled && !isOpen} height={vertical ? effectiveSize : height} maxHeight={maxHeight} maxWidth={maxWidth} onOpen={open} side={side} translateOffset={translateOffset} width={vertical ? width : effectiveSize} />
-        <Drawer backdropOpacity={backdropOpacity} blockingBackdrop={blockingBackdrop} blur={blur} contentSize={contentSize} dismissible={dismissible} edgeInset={edgeInset} height={vertical ? effectiveSize : height} maxHeight={maxHeight} maxWidth={maxWidth} onClose={() => setIsOpen(false)} onClosed={() => setIsVisible(false)} onMeasure={setMeasuredSize} open={isOpen} showHandle={showHandle} side={side} translateOffset={translateOffset} width={vertical ? width : effectiveSize} zIndex={zIndex}>
+        <DrawerEdgeSwipe edgeInset={edgeInset} enabled={enabled && !isOpen && peek <= 0} height={vertical ? effectiveSize : height} maxHeight={maxHeight} maxWidth={maxWidth} onOpen={open} side={side} translateOffset={translateOffset} width={vertical ? width : effectiveSize} />
+        <Drawer backdropOpacity={backdropOpacity} blockingBackdrop={blockingBackdrop} blur={blur} contentSize={contentSize} dismissible={dismissible} edgeInset={edgeInset} height={vertical ? effectiveSize : height} maxHeight={maxHeight} maxWidth={maxWidth} onClose={() => setIsOpen(false)} onClosed={() => setIsVisible(peek > 0)} onMeasure={setMeasuredSize} onOpen={open} open={isOpen} peek={peek} showHandle={showHandle} side={side} translateOffset={translateOffset} width={vertical ? width : effectiveSize} zIndex={zIndex}>
           {content}
         </Drawer>
       </DrawerActionsContext.Provider>

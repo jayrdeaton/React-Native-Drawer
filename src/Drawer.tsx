@@ -7,7 +7,7 @@ import Animated, { SharedValue, useAnimatedStyle, useSharedValue, withSpring, wi
 import { scheduleOnRN } from 'react-native-worklets'
 
 import { getDrawerConfig } from './DrawerConfig'
-import { type DrawerDimension, type DrawerSide, getOpenDirection, isVerticalSide } from './geometry'
+import { type DrawerDimension, type DrawerSide, getOpenDirection, getPeekOffset, isVerticalSide } from './geometry'
 import { useDrawerSize } from './useDrawerSize'
 
 // stiffness raised from 300 (was ~400-450ms to visually settle): at this damping the system is
@@ -29,6 +29,8 @@ const VELOCITY_THRESHOLD = 500
 // useBlur is a hook and must be called unconditionally on every render (rules of hooks); this
 // fallback stands in when auto-paper isn't configured, so a per-render branch isn't needed.
 const useBlurFallback = (override?: boolean) => override ?? false
+
+const noop = () => {}
 
 export type DrawerPanelShadow = {
   blurRadius?: number
@@ -96,6 +98,11 @@ export type DrawerProps = {
   // The maxWidth mirror of maxHeight, for `left`/`right` drawers.
   maxWidth?: DrawerDimension
   onClose: () => void
+  // Called when a drag on the handle commits open from the resting peek (see `peek`), the open-side
+  // mirror of onClose: the parent owns `open`, so it's the one that flips it. Only a panel with a peek
+  // can be dragged open by its handle; without one the handle is out of reach while closed. Omit it
+  // and a drag up from the peek just springs back.
+  onOpen?: () => void
   // Fires once the close animation actually finishes settling at closedOffset, not when `open`
   // merely flips to false, which happens the instant something asks to close, well before the panel
   // has visually finished sliding away. Lets a parent (e.g. DrawerInstanceProvider's isVisible) track "still
@@ -121,6 +128,15 @@ export type DrawerProps = {
   // shadow rendering doesn't know or care that its box is off-screen, so a few px of blur reads as
   // a permanent, unwanted line along that edge, closed or not.
   panelShadow?: boolean | DrawerPanelShadow
+  // How much of the panel, in px, stays on screen while closed: a resting peek, like a maps app's
+  // bottom sheet showing a summary bar until it's pulled up. 0 (the default) closes it fully off
+  // screen, as always. While peeking there's no dimming and the backdrop never catches a touch, so
+  // whatever's behind the panel stays usable; the peeking part of `children` (the edge nearest the
+  // open side: a bottom sheet's top) takes touches as usual, so a summary there can call the
+  // parent's own open on a tap. The handle stays live at the peek: dragging it open past a third of
+  // the way commits and calls onOpen, and closing (onClose, the backdrop, the handle) comes back to
+  // the peek rather than off screen.
+  peek?: number
   side?: DrawerSide
   // Whether the handle strip's own visual pill graphic draws, independent of `dismissible`, which
   // controls the strip (and its drag-to-dismiss gesture) as a whole. false keeps the strip's hit area
@@ -140,11 +156,12 @@ export type DrawerProps = {
   zIndex?: number
 }
 
-export const Drawer = ({ backdropOpacity = 0.45, blockingBackdrop = true, blur, children, contentSize = false, dismissible = true, edgeInset = 0, height = 300, maxHeight, maxWidth, onClose, onClosed, onMeasure, onOpened, open, panelShadow, side = 'left', showHandle = true, translateOffset: externalTranslateOffset, width = 300, zIndex = 50 }: DrawerProps) => {
+export const Drawer = ({ backdropOpacity = 0.45, blockingBackdrop = true, blur, children, contentSize = false, dismissible = true, edgeInset = 0, height = 300, maxHeight, maxWidth, onClose, onClosed, onMeasure, onOpen, onOpened, open, panelShadow, peek = 0, side = 'left', showHandle = true, translateOffset: externalTranslateOffset, width = 300, zIndex = 50 }: DrawerProps) => {
   const { colors } = useTheme()
   // Worklets below never get onClose itself: react-native-worklets holds a runOnJS target natively for as long as
   // the worklet lives, which pinned the whole drawer. They call the module-level callWorkletCallback by key.
   const closeKey = useWorkletCallback(onClose)
+  const openKey = useWorkletCallback(onOpen ?? noop)
   const vertical = isVerticalSide(side)
   const openDirection = getOpenDirection(side)
   const closeDirection = -openDirection as 1 | -1
@@ -170,8 +187,12 @@ export const Drawer = ({ backdropOpacity = 0.45, blockingBackdrop = true, blur, 
   const sizeInput = contentSize ? (measuredSize ?? (vertical ? height : width)) : vertical ? height : width
   const maxSizeInput = contentSize ? undefined : vertical ? maxHeight : maxWidth
   const { closedOffset, effectiveSize, maxEffectiveSize, restOffset } = useDrawerSize(side, sizeInput, maxSizeInput, edgeInset)
+  // Where the panel rests while closed: closedOffset itself without a peek, otherwise `peek` px short
+  // of it. Every "closed" below means this.
+  const peekOffset = getPeekOffset(side, maxEffectiveSize, peek)
+  const peeks = peekOffset !== closedOffset
 
-  const internalTranslateOffset = useSharedValue(closedOffset)
+  const internalTranslateOffset = useSharedValue(peekOffset)
   const translateOffset = externalTranslateOffset ?? internalTranslateOffset
   const { autoPaper } = getDrawerConfig()
   const resolvedBlur = (autoPaper?.useBlur ?? useBlurFallback)(blur)
@@ -201,24 +222,24 @@ export const Drawer = ({ backdropOpacity = 0.45, blockingBackdrop = true, blur, 
       return
     }
     if (!openChanged) {
-      // Still closed, but closedOffset moved (the window resized, or contentSize re-measured): jump
+      // Still closed, but its resting offset moved (the window resized, or contentSize re-measured): jump
       // to it rather than spring. The panel's box takes its new size at once, so springing a grown
       // panel out from its old, smaller offset left the difference peeking in past the screen edge
       // for the whole spring (15px of a closed window-wide drawer when the window went 360 to 375).
       // A jump also cancels a close spring still in flight, whose callback then reports unfinished,
       // so onClosed is called here instead (a resize while settled closed re-fired it before too).
-      translateOffset.value = closedOffset
+      translateOffset.value = peekOffset
       onClosed?.()
       return
     }
-    translateOffset.value = withSpring(closedOffset, SPRING, (finished) => {
+    translateOffset.value = withSpring(peekOffset, SPRING, (finished) => {
       if (finished && onClosed) scheduleOnRN(onClosed)
     })
     // onOpened/onClosed deliberately excluded: both are plain closures (DrawerInstanceProvider passes a
     // fresh function every render), and including them would restart this spring from its current
     // position every time the parent re-renders for any unrelated reason.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, closedOffset, restOffset, translateOffset])
+  }, [open, peekOffset, restOffset, translateOffset])
 
   useEffect(() => {
     if (contentSize) {
@@ -236,7 +257,15 @@ export const Drawer = ({ backdropOpacity = 0.45, blockingBackdrop = true, blur, 
   // on web before the window's real size is measured (e.g. during SSR/hydration), which would
   // otherwise divide 0/0 into NaN and crash react-native-web's style layer. Falls back to fully
   // transparent, matching "closed," since a not-yet-sized panel isn't meaningfully open yet either.
-  const backdropStyle = useAnimatedStyle(() => ({ opacity: maxEffectiveSize > 0 ? (1 - Math.abs(translateOffset.value) / maxEffectiveSize) * backdropOpacity : 0 }))
+  // With a peek, dimming starts from it rather than from fully closed: a resting peek isn't the panel
+  // opening, so it leaves what's behind it undimmed (peek is 0 otherwise, which is the formula as it
+  // always was).
+  const backdropStyle = useAnimatedStyle(() => {
+    const dimmingRange = maxEffectiveSize - peek
+    if (dimmingRange <= 0) return { opacity: 0 }
+    const visibleSize = maxEffectiveSize - Math.abs(translateOffset.value)
+    return { opacity: Math.min(1, Math.max(0, (visibleSize - peek) / dimmingRange)) * backdropOpacity }
+  })
   const animatedSizeStyle = useAnimatedStyle(() => (vertical ? { height: animatedSize.value } : { width: animatedSize.value }))
   // 'box-none' (not 'auto'): this wrapper is just a positioning shell around the dimming tint and
   // the actual tap-catching view below - on react-native-web, an ancestor's own explicit zIndex
@@ -370,8 +399,9 @@ export const Drawer = ({ backdropOpacity = 0.45, blockingBackdrop = true, blur, 
   // expanded (0) - and the drag can commit toward whichever of those neighbors it's currently
   // nearest, in either direction. Deliberately its own hit area rather than the whole panel, so it
   // can't steal touches from arbitrary interactive content inside `children`.
-  const clampMin = Math.min(0, closedOffset)
-  const clampMax = Math.max(0, closedOffset)
+  // A peeking panel can't be dragged further shut than its peek.
+  const clampMin = Math.min(0, peekOffset)
+  const clampMax = Math.max(0, peekOffset)
 
   // A single signed offset (e.g. closeDirection * 10) only arms the gesture for drags past that
   // threshold in ONE direction - exactly what the plain close-only case wants (dragging the "wrong"
@@ -380,13 +410,18 @@ export const Drawer = ({ backdropOpacity = 0.45, blockingBackdrop = true, blur, 
   // maxHeight/maxWidth (restOffset always 0) that's fine, since there's nothing to expand into: keep
   // the single-direction threshold, unchanged from before. Once expansion is possible, the gesture
   // needs to recognize BOTH directions, so it switches to a symmetric range instead.
-  const handleAxisGesture = vertical
-    ? Gesture.Pan()
-        .activeOffsetY(restOffset !== 0 ? [-10, 10] : closeDirection * 10)
-        .failOffsetX([-15, 15])
-    : Gesture.Pan()
-        .activeOffsetX(restOffset !== 0 ? [-10, 10] : closeDirection * 10)
-        .failOffsetY([-15, 15])
+  // From the peek the drag goes the other way (open), so a peeking panel listens both ways too.
+  const twoWay = restOffset !== 0 || peeks
+  // A function, not one gesture: a peeking panel's content drags it too (see contentGesture below),
+  // and a gesture object can only be attached to one GestureDetector.
+  const makeAxisGesture = () =>
+    vertical
+      ? Gesture.Pan()
+          .activeOffsetY(twoWay ? [-10, 10] : closeDirection * 10)
+          .failOffsetX([-15, 15])
+      : Gesture.Pan()
+          .activeOffsetX(twoWay ? [-10, 10] : closeDirection * 10)
+          .failOffsetY([-15, 15])
 
   // Snapshotted at the start of each drag rather than assumed to be 0/restOffset: a drag can begin
   // mid-expansion (or even mid-spring, if a new touch interrupts one still settling), and onUpdate
@@ -404,54 +439,71 @@ export const Drawer = ({ backdropOpacity = 0.45, blockingBackdrop = true, blur, 
       if (success) scheduleOnRN(callWorkletCallback, closeKey)
     })
 
-  const handleGesture = handleAxisGesture
-    .enabled(open)
-    .onStart(() => {
-      'worklet'
-      gestureStartOffset.value = translateOffset.value
-    })
-    .onUpdate((event) => {
-      'worklet'
-      const translation = vertical ? event.translationY : event.translationX
-      // Same SharedValue false positive as the open/close effect above (see its comment).
-      // eslint-disable-next-line react-hooks/immutability
-      translateOffset.value = Math.min(clampMax, Math.max(clampMin, gestureStartOffset.value + translation))
-    })
-    .onEnd((event) => {
-      'worklet'
-      const velocity = vertical ? event.velocityY : event.velocityX
-      // Everything below works in "closing-direction" units (closeDirection-normalized), where 0 is
-      // always fully expanded and larger is always closer to closed, regardless of `side`'s sign
-      // convention - the same trick the old single-segment formula used, just reused per segment.
-      const velocityD = velocity * closeDirection
-      const currentD = translateOffset.value * closeDirection
-      const restD = restOffset * closeDirection // 0 when there's no maxHeight/maxWidth
-      let target: number
-      let closing = false
-      if (currentD <= restD) {
-        // Between rest (this segment's "start," at progress 0) and fully expanded (its far end, at
-        // progress 1): traveled = restD - currentD, since currentD counts down from restD to 0 as
-        // the drag moves toward expanding. Same 1/3-traveled threshold as the rest/closed segment
-        // below, just scoped to this segment's own length and direction; a fast fling toward
-        // expanding (velocityD very negative - the opposite sign from the closing fling below) also
-        // commits, regardless of distance covered.
-        const progress = restD > 0 ? (restD - currentD) / restD : 1
-        target = progress > 1 / 3 || velocityD < -VELOCITY_THRESHOLD ? 0 : restOffset
-      } else {
-        // Between rest and fully closed. Identical formula (and, with no maxHeight/maxWidth, identical
-        // numbers) to the pre-expansion version of this gesture: restD is 0 and this segment's own
-        // length is effectiveSize, exactly like `effectiveSize` was the sole threshold denominator
-        // before. Guarded the same way as the expand branch above, for the same reason (see
-        // backdropStyle's comment): effectiveSize can be transiently 0 on web pre-hydration.
-        const progress = effectiveSize > 0 ? (currentD - restD) / effectiveSize : 1
-        closing = progress > 1 / 3 || velocityD > VELOCITY_THRESHOLD
-        target = closing ? closedOffset : restOffset
-      }
-      // Same SharedValue false positive as the open/close effect above (see its comment).
-      // eslint-disable-next-line react-hooks/immutability
-      translateOffset.value = withSpring(target, SPRING)
-      if (closing) scheduleOnRN(callWorkletCallback, closeKey)
-    })
+  // A peeking panel's handle stays live while closed, so it can be dragged open from the peek.
+  const withDragHandlers = (axisGesture: ReturnType<typeof makeAxisGesture>) =>
+    axisGesture
+      .enabled(open || peeks)
+      .onStart(() => {
+        'worklet'
+        gestureStartOffset.value = translateOffset.value
+      })
+      .onUpdate((event) => {
+        'worklet'
+        const translation = vertical ? event.translationY : event.translationX
+        // Same SharedValue false positive as the open/close effect above (see its comment).
+
+        translateOffset.value = Math.min(clampMax, Math.max(clampMin, gestureStartOffset.value + translation))
+      })
+      .onEnd((event) => {
+        'worklet'
+        const velocity = vertical ? event.velocityY : event.velocityX
+        // Everything below works in "closing-direction" units (closeDirection-normalized), where 0 is
+        // always fully expanded and larger is always closer to closed, regardless of `side`'s sign
+        // convention - the same trick the old single-segment formula used, just reused per segment.
+        const velocityD = velocity * closeDirection
+        const currentD = translateOffset.value * closeDirection
+        const restD = restOffset * closeDirection // 0 when there's no maxHeight/maxWidth
+        let target: number
+        let closing = false
+        if (currentD <= restD) {
+          // Between rest (this segment's "start," at progress 0) and fully expanded (its far end, at
+          // progress 1): traveled = restD - currentD, since currentD counts down from restD to 0 as
+          // the drag moves toward expanding. Same 1/3-traveled threshold as the rest/closed segment
+          // below, just scoped to this segment's own length and direction; a fast fling toward
+          // expanding (velocityD very negative - the opposite sign from the closing fling below) also
+          // commits, regardless of distance covered.
+          const progress = restD > 0 ? (restD - currentD) / restD : 1
+          target = progress > 1 / 3 || velocityD < -VELOCITY_THRESHOLD ? 0 : restOffset
+        } else {
+          // Between rest and closed (the peek, when there is one). Identical formula (and, with no
+          // maxHeight/maxWidth or peek, identical numbers) to the pre-expansion version of this gesture:
+          // restD is 0 and this segment's own length is effectiveSize, exactly like `effectiveSize` was
+          // the sole threshold denominator before; a peek shortens the segment by what stays on screen.
+          // Guarded the same way as the expand branch above, for the same reason (see backdropStyle's
+          // comment): effectiveSize can be transiently 0 on web pre-hydration.
+          const segment = effectiveSize - peek
+          const progress = segment > 0 ? (currentD - restD) / segment : 1
+          // From the peek the same third counts the other way: dragged a third of the way open (two
+          // thirds left), or flung open, it commits open.
+          closing = open ? progress > 1 / 3 || velocityD > VELOCITY_THRESHOLD : !(progress < 2 / 3 || velocityD < -VELOCITY_THRESHOLD)
+          target = closing ? peekOffset : restOffset
+        }
+        // Opening from the peek always comes to rest first: the parent's `open` then springs it to
+        // restOffset anyway, so a drag past rest toward expanded isn't kept from a closed start.
+        if (!open && !closing) target = restOffset
+        // Same SharedValue false positive as the open/close effect above (see its comment).
+
+        translateOffset.value = withSpring(target, SPRING)
+        if (closing && open) scheduleOnRN(callWorkletCallback, closeKey)
+        if (!closing && !open) scheduleOnRN(callWorkletCallback, openKey)
+      })
+
+  const handleGesture = withDragHandlers(makeAxisGesture())
+  // A peeking panel drags by its content as well as its handle, open or at the peek: what peeks is
+  // what someone reaches for, as with a maps app's sheet. The pan only takes over once a finger has
+  // moved 10px along the axis, so a tap still reaches the content (a summary that opens on a tap, a
+  // button). Off without a peek, where content stays free of the panel's gestures as always.
+  const contentGesture = withDragHandlers(makeAxisGesture()).enabled(peeks)
 
   // The whole strip along the closed-direction edge is grabbable, flush against it, not just the
   // small pill drawn inside it, so there's nothing precise to aim for. It spans the full length of
@@ -488,7 +540,7 @@ export const Drawer = ({ backdropOpacity = 0.45, blockingBackdrop = true, blur, 
   // invisible margin around it grew.
   const handleStripPaddingStyle: ViewStyle = side === 'left' ? { paddingLeft: HANDLE_HIT_SLOP } : side === 'right' ? { paddingRight: HANDLE_HIT_SLOP } : side === 'top' ? { paddingTop: HANDLE_HIT_SLOP } : { paddingBottom: HANDLE_HIT_SLOP }
   const handlePillStyle: ViewStyle = vertical ? { height: 6, width: 64 } : { height: 64, width: 6 }
-  const handleStripInteractionStyle: ViewStyle = { zIndex: zIndex + 2, pointerEvents: open ? 'auto' : 'none' }
+  const handleStripInteractionStyle: ViewStyle = { zIndex: zIndex + 2, pointerEvents: open || peeks ? 'auto' : 'none' }
   // react-native-web reads `cursor` straight off style; native ignores the unknown key. ViewStyle (the
   // native type these files are typed against) has no such property, hence the cast.
   const webCursorStyle = { cursor: Platform.OS === 'web' ? 'pointer' : undefined } as ViewStyle
@@ -575,7 +627,19 @@ export const Drawer = ({ backdropOpacity = 0.45, blockingBackdrop = true, blur, 
               intercepting anything even at full opacity. Absolutely filled to the panel's own current
               bounds, contentSize included, rather than a fixed size, so it tracks that animation too. */}
           {resolvedPanelShadow && <Animated.View pointerEvents='none' style={[StyleSheet.absoluteFill, panelShadowStyle, panelShadowVisibilityStyle]} />}
-          {contentSize ? <View style={contentClipStyle}>{fill}</View> : fill}
+          {peeks ? (
+            <GestureDetector gesture={contentGesture}>
+              {/* collapsable={false}: paint-free, so the native view flattener would otherwise remove it
+                  and leave the detector nothing to attach to (see the backdrop's tap-catcher). */}
+              <View collapsable={false} style={StyleSheet.absoluteFill}>
+                {contentSize ? <View style={contentClipStyle}>{fill}</View> : fill}
+              </View>
+            </GestureDetector>
+          ) : contentSize ? (
+            <View style={contentClipStyle}>{fill}</View>
+          ) : (
+            fill
+          )}
           {dismissible && (
             <GestureDetector gesture={handleGesture}>
               {/* pointerEvents mirrors handleGesture's own .enabled(open) above, the same way the

@@ -17,6 +17,13 @@ export function getClosedOffset(side: DrawerSide, size: number): number {
   return size === 0 ? 0 : side === 'left' || side === 'top' ? -size : size
 }
 
+// Where a closed panel with a resting peek sits: `peek` px of its `size` still on screen, the rest
+// past its edge. Same sign convention as getClosedOffset, which it equals for a peek of 0. A peek at
+// or past the panel's size leaves it fully on screen; a negative one counts as 0.
+export function getPeekOffset(side: DrawerSide, size: number, peek: number): number {
+  return getClosedOffset(side, Math.max(0, size - Math.max(0, peek)))
+}
+
 // Which drag direction (along the relevant axis) counts as "opening".
 export function getOpenDirection(side: DrawerSide): 1 | -1 {
   return side === 'left' || side === 'top' ? 1 : -1

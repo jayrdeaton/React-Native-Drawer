@@ -623,4 +623,69 @@ describe('createDrawer', () => {
       expect(expandProgress?.value).toBe(0)
     })
   })
+
+  describe('peek', () => {
+    const Consumer = ({ useDrawer }: { useDrawer: ReturnType<typeof createDrawer>['useDrawer'] }) => {
+      const { close, isOpen, isVisible, open } = useDrawer()
+      return (
+        <>
+          <div data-testid='isOpen'>{String(isOpen)}</div>
+          <div data-testid='isVisible'>{String(isVisible)}</div>
+          <button onClick={open}>open</button>
+          <button onClick={close}>close</button>
+        </>
+      )
+    }
+
+    it('is visible from the start and stays visible after closing, since it never leaves the screen', () => {
+      const { DrawerInstanceProvider, useDrawer } = createDrawer({ height: 300, peek: 80, side: 'bottom' })
+      render(
+        <DrawerInstanceProvider content={<span>content</span>}>
+          <Consumer useDrawer={useDrawer} />
+        </DrawerInstanceProvider>
+      )
+
+      expect(screen.getByTestId('isVisible').textContent).toBe('true')
+      fireEvent.click(screen.getByText('open'))
+      fireEvent.click(screen.getByText('close'))
+      finishCloseAnimation()
+
+      expect(screen.getByTestId('isOpen').textContent).toBe('false')
+      expect(screen.getByTestId('isVisible').textContent).toBe('true')
+    })
+
+    it('turns the edge swipe off: the peeking panel is the way in', () => {
+      const { DrawerInstanceProvider } = createDrawer({ height: 300, peek: 80, side: 'bottom' })
+      render(<DrawerInstanceProvider content={<span>content</span>} />)
+
+      const edgeSwipe = (MockGestureDetector.mock.calls[0][0].gesture as MockedTapGesture).__getHandlers()
+      expect(edgeSwipe.enabled).toBe(false)
+    })
+
+    it('opens when the handle is dragged open from the peek', () => {
+      const { DrawerInstanceProvider, useDrawer } = createDrawer({ height: 300, peek: 80, side: 'bottom' })
+      render(
+        <DrawerInstanceProvider content={<span>content</span>}>
+          <Consumer useDrawer={useDrawer} />
+        </DrawerInstanceProvider>
+      )
+
+      const { onStart, onUpdate, onEnd } = lastGesture()
+      act(() => {
+        onStart?.()
+        onUpdate?.(verticalEvent(-150, 0))
+        onEnd?.(verticalEvent(-150, 0))
+      })
+
+      expect(screen.getByTestId('isOpen').textContent).toBe('true')
+    })
+
+    it('takes a per-mount peek over the factory one', () => {
+      const { DrawerInstanceProvider } = createDrawer({ height: 300, side: 'bottom' })
+      render(<DrawerInstanceProvider content={<span>content</span>} peek={80} />)
+
+      const edgeSwipe = (MockGestureDetector.mock.calls[0][0].gesture as MockedTapGesture).__getHandlers()
+      expect(edgeSwipe.enabled).toBe(false)
+    })
+  })
 })
