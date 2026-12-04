@@ -680,6 +680,34 @@ describe('createDrawer', () => {
       expect(screen.getByTestId('isOpen').textContent).toBe('true')
     })
 
+    it('opens and closes on a press of the handle with pressToToggle', () => {
+      const { DrawerInstanceProvider, useDrawer } = createDrawer({ height: 300, peek: 80, pressToToggle: true, side: 'bottom' })
+      render(
+        <DrawerInstanceProvider content={<span>content</span>}>
+          <Consumer useDrawer={useDrawer} />
+        </DrawerInstanceProvider>
+      )
+
+      const press = () => {
+        const calls = MockGestureDetector.mock.calls
+        const handle = calls[calls.length - 1][0].gesture as { gestures: MockedTapGesture[] }
+        act(() => handle.gestures[1].__getHandlers().onEnd?.({}, true))
+      }
+      press()
+      expect(screen.getByTestId('isOpen').textContent).toBe('true')
+      press()
+      expect(screen.getByTestId('isOpen').textContent).toBe('false')
+    })
+
+    it('takes a per-mount pressToToggle and peekPressSize over the factory ones', () => {
+      const { DrawerInstanceProvider } = createDrawer({ height: 300, peek: 80, side: 'bottom' })
+      render(<DrawerInstanceProvider content={<span>content</span>} peekPressSize={40} pressToToggle />)
+
+      const calls = MockGestureDetector.mock.calls
+      const handle = calls[calls.length - 1][0].gesture as { gestures: MockedTapGesture[] }
+      expect(handle.gestures[1].__getHandlers().enabled).toBe(true)
+    })
+
     it('takes a per-mount peek over the factory one', () => {
       const { DrawerInstanceProvider } = createDrawer({ height: 300, side: 'bottom' })
       render(<DrawerInstanceProvider content={<span>content</span>} peek={80} />)

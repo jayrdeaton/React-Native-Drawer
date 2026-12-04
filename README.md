@@ -76,6 +76,7 @@ A few more options, settable at `createDrawer()` (a fixed default) and overridab
 - **`backdropOpacity`** (default `0.45`): peak backdrop opacity once the panel is fully open, scaled down as it slides toward closed. `0` renders no dimming at all, leaving whatever's behind the panel fully visible. Independent of `blockingBackdrop`: a panel can stay undimmed and still block touches, or vice versa.
 - **`contentSize`** (default `false`): see [Content-driven sizing](#content-driven-sizing) below.
 - **`peek`** (default `0`): see [Resting peek](#resting-peek) below.
+- **`pressToToggle`** (default `false`) and **`peekPressSize`**: see [Press to open and close](#press-to-open-and-close) below.
 - **`closeOnBackPress`** (default `true`): whether the Android hardware back button closes the drawer while it's open, instead of falling through to whatever's behind it (a screen, a navigator). No-op on iOS/web, where that back-press event never fires.
 - **`zIndex`** (default `50`): see [Stacking multiple drawers](#stacking-multiple-drawers) below.
 
@@ -129,6 +130,28 @@ const { DrawerInstanceProvider: SheetProvider, useDrawer: useSheet } = createDra
 Closed, this sheet rests with its top 88px showing instead of sliding off screen. While it peeks there's no dimming and the backdrop doesn't catch touches, so whatever's behind the sheet stays fully usable; the peeking part of `content` (the edge nearest the open side: a bottom sheet's top, a left drawer's right edge) takes touches as usual, so a summary there can call `open()` on a tap. The drag handle stays live at the peek, and the panel's content drags it too, open or peeking, since what peeks is what people reach for: dragging open past a third of the way, or flinging, opens the drawer, and anything short of that springs back. The content's drag only takes over once a finger has moved 10px along the axis, so taps still reach it (a summary that calls `open()`, a button). Without a peek, content stays free of the panel's gestures as always. Closing, by `close()`, the backdrop or the handle, comes back to the peek rather than off screen, and the handle can't drag it shut past the peek either.
 
 A drawer with a peek is never off screen, so `isVisible` is always `true` for it. Its edge swipe is off too: the peeking panel is the way in. Lay out `content` with what should show at rest nearest the open side, since that's the part that peeks. Settable at `createDrawer()` and overridable per mount, like the options above; on a standalone `Drawer`, pass `peek` along with `onOpen`, which the handle calls when a drag commits open (the parent owns `open`, so it flips it).
+
+### Press to open and close
+
+Pass `pressToToggle` to make a press open and close the drawer as well as a drag:
+
+```tsx
+const { DrawerInstanceProvider: SheetProvider } = createDrawer({ side: 'bottom', height: 320, peek: 88, pressToToggle: true })
+```
+
+- A press on the handle opens a peeking panel and closes an open one.
+- A press anywhere on a peeking panel opens it (only the peek is showing).
+- A press on an open panel's peek closes it: its first `peekPressSize` px from the edge nearest the open side (a bottom sheet's top), which defaults to `peek`. A touch anywhere else on the open panel never reaches the press, so fields and buttons there work as always.
+
+A drag still drags: a finger that moves 10px before it lifts is a drag, not a press. Opening calls `onOpen` and closing calls `onClose` (`createDrawer()` wires both), the same as a drag that commits. Off by default.
+
+Set `peekPressSize` when `peek` takes in more than what should close the panel. A peek padded for the home indicator, say, is the summary plus that padding, and once the panel is open the padding's height is the top of whatever sits under the summary:
+
+```tsx
+<Drawer side='bottom' open={open} onOpen={show} onClose={hide} peek={summaryHeight + insets.bottom} peekPressSize={summaryHeight} pressToToggle>
+```
+
+`0` leaves only the handle to close it. A press anywhere on the peek is the panel's, so keep buttons out of it. On the web the pointer cursor shows over the handle and over a peeking panel. Once the panel is open the drawer has no view over just its peek, so give the content there its own (`cursor: 'pointer'` on the summary). Without a peek only the handle's press works, closing the panel. Both are settable at `createDrawer()` and overridable per mount.
 
 ## Safe area
 

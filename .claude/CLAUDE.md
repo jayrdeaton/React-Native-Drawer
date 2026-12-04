@@ -15,7 +15,7 @@ npm run lint         # ESLint
 npm run fix          # ESLint --fix
 npm run build        # tsup, outputs CJS + ESM + types to dist/
 npm run build:watch  # tsup --watch
-npm test             # Jest (182 tests)
+npm test             # Jest (197 tests)
 npm run test:watch   # Jest in watch mode
 npm run typecheck    # TypeScript type check (tsc --noEmit)
 npm run verify       # lint + test + typecheck + build, in that order
@@ -48,7 +48,7 @@ src/
     react-native.ts                     - jest mock: StyleSheet, View, Platform (OS: 'ios'), BackHandler.addEventListener, useWindowDimensions
     react-native-paper.ts               - jest mock: useTheme() returning a fixed surface color
     react-native-reanimated.ts          - jest mock: useSharedValue/useAnimatedStyle/useDerivedValue/withSpring/withTiming/runOnJS, Animated.View stub
-    react-native-gesture-handler.ts     - jest mock: chainable Gesture.Pan()/Gesture.Tap() builders with a __getHandlers() test escape hatch, GestureDetector stub
+    react-native-gesture-handler.ts     - jest mock: chainable Gesture.Pan()/Gesture.Tap() builders with a __getHandlers() test escape hatch, Gesture.Race() keeping its gestures (`.gestures`), GestureDetector stub
     rific-auto-paper.ts                 - jest mock: BlurView stub, useBlur() returning the override or false
   __tests__/
     Drawer.test.tsx
@@ -67,7 +67,7 @@ src/
 From `src/index.ts`:
 
 - `createDrawer`, `combineDrawerProviders` - the factory and its multi-drawer nesting helper; `CreateDrawerOptions`, `CreateDrawerResult`, `DrawerActions`, `DrawerInstanceProviderComponent`, `DrawerInstanceProviderProps` (types)
-- `Drawer`, `DrawerProps` - the underlying panel component, for consumers who want to drive it directly instead of through `createDrawer()`. Its `peek` (px left on screen while closed) and `onOpen` (called when the handle is dragged open from the peek) make a resting peek: closing returns to it, no dimming or backdrop touches at it, the handle stays live there, and the content drags the panel too (`contentGesture`, a second copy of the handle's drag; a tap still reaches the content) (`geometry.ts`'s `getPeekOffset`). `createDrawer()` takes `peek` too (and per mount), turns its edge swipe off for it and keeps `isVisible` true
+- `Drawer`, `DrawerProps` - the underlying panel component, for consumers who want to drive it directly instead of through `createDrawer()`. Its `peek` (px left on screen while closed) and `onOpen` (called when the handle is dragged open from the peek) make a resting peek: closing returns to it, no dimming or backdrop touches at it, the handle stays live there, and the content drags the panel too (`contentGesture`, a second copy of the handle's drag; a tap still reaches the content) (`geometry.ts`'s `getPeekOffset`). `createDrawer()` takes `peek` too (and per mount), turns its edge swipe off for it and keeps `isVisible` true. `pressToToggle` (2026-12-04, for HowBig) makes a press open and close it too: on the handle either way, on a peeking panel to open, and on an open panel's first `peekPressSize` px (default `peek`) to close. Each is a `Gesture.Tap()` raced (`Gesture.Race`) against the drag on the same view; on an open panel its `hitSlop` is that strip from the open-side edge, so touches elsewhere never reach it (failing it from `onTouchesDown` didn't hold on the web: the tap began afresh after). `createDrawer()` takes both, per mount too. On the web a peeking panel's gesture view shows the pointer cursor, as the handle's strip does
 - `DrawerEdgeSwipe`, `DrawerEdgeSwipeProps` - the underlying edge-swipe-to-open strip
 - `configureDrawer`, `getDrawerConfig`, `DrawerProvider` - one-time app-wide peer-module injection (auto-paper blur support); `DrawerConfig`, `DrawerProviderProps`, `AutoPaperModule` (types)
 - `useDrawerSize`, `DrawerSize` - the hook every piece above resolves its geometry with (capped at the window size), for seeding a standalone `Drawer`'s `translateOffset` at `closedOffset` and sizing content to the panel's `effectiveSize`

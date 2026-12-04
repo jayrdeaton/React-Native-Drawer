@@ -1429,4 +1429,186 @@ describe('Drawer', () => {
       expect(handleStripStyle().pointerEvents).toBe('none')
     })
   })
+
+  describe('pressToToggle', () => {
+    type PressHandlers = { enabled: boolean; hitSlop?: Record<string, number>; onEnd?: (event: Record<string, never>, success: boolean) => void }
+    type Composed = { gestures: { __getHandlers: () => PressHandlers }[] }
+    // The handle's gesture is the last detector, the panel's the one before it (with a peek); each a
+    // race of the drag and the press, the press second.
+    const pressOn = (fromEnd: number) => {
+      const calls = MockGestureDetector.mock.calls
+      return (calls[calls.length - fromEnd][0].gesture as Composed).gestures[1].__getHandlers()
+    }
+    const handlePress = () => pressOn(1)
+    const panelPress = () => pressOn(2)
+
+    it('is off by default: the handle only drags', () => {
+      renderDrawer(
+        <Drawer height={300} onClose={jest.fn()} open peek={80} side='bottom' translateOffset={sharedValue(0)}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      expect(lastGesture().enabled).toBe(true)
+      expect((MockGestureDetector.mock.calls[MockGestureDetector.mock.calls.length - 1][0].gesture as Partial<Composed>).gestures).toBeUndefined()
+    })
+
+    it('opens a peeking panel on a press of its handle', () => {
+      const onOpen = jest.fn()
+      renderDrawer(
+        <Drawer height={300} onClose={jest.fn()} onOpen={onOpen} open={false} peek={80} pressToToggle side='bottom' translateOffset={sharedValue(220)}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      expect(handlePress().enabled).toBe(true)
+      handlePress().onEnd?.({}, true)
+      expect(onOpen).toHaveBeenCalledTimes(1)
+    })
+
+    it('closes an open panel on a press of its handle, with or without a peek', () => {
+      const onClose = jest.fn()
+      renderDrawer(
+        <Drawer height={300} onClose={onClose} open pressToToggle side='bottom' translateOffset={sharedValue(0)}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      handlePress().onEnd?.({}, true)
+      expect(onClose).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves the handle out of reach while closed without a peek', () => {
+      renderDrawer(
+        <Drawer height={300} onClose={jest.fn()} open={false} pressToToggle side='bottom' translateOffset={sharedValue(300)}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      expect(handlePress().enabled).toBe(false)
+    })
+
+    it('does nothing for a press that failed or was cancelled', () => {
+      const onClose = jest.fn()
+      renderDrawer(
+        <Drawer height={300} onClose={onClose} open peek={80} pressToToggle side='bottom' translateOffset={sharedValue(0)}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      handlePress().onEnd?.({}, false)
+      panelPress().onEnd?.({}, false)
+      expect(onClose).not.toHaveBeenCalled()
+    })
+
+    it('opens a peeking panel on a press anywhere on it', () => {
+      const onOpen = jest.fn()
+      renderDrawer(
+        <Drawer height={300} onClose={jest.fn()} onOpen={onOpen} open={false} peek={80} pressToToggle side='bottom' translateOffset={sharedValue(220)}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      // All of it: only the peek shows.
+      expect(panelPress().hitSlop).toBeUndefined()
+      panelPress().onEnd?.({}, true)
+      expect(onOpen).toHaveBeenCalledTimes(1)
+    })
+
+    it('closes an open panel on a press of its peek, and leaves the rest of it to its content', () => {
+      const onClose = jest.fn()
+      renderDrawer(
+        <Drawer height={300} onClose={onClose} open peek={80} pressToToggle side='bottom' translateOffset={sharedValue(0)}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      // A bottom panel's peek is its top 80px.
+      expect(panelPress().hitSlop).toEqual({ top: 0, height: 80 })
+      panelPress().onEnd?.({}, true)
+      expect(onClose).toHaveBeenCalledTimes(1)
+    })
+
+    it('closes from peekPressSize rather than the whole peek when given one', () => {
+      renderDrawer(
+        <Drawer height={300} onClose={jest.fn()} open peek={80} peekPressSize={40} pressToToggle side='bottom' translateOffset={sharedValue(0)}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      expect(panelPress().hitSlop).toEqual({ top: 0, height: 40 })
+    })
+
+    it('measures the peek from the far edge of a top panel', () => {
+      renderDrawer(
+        <Drawer height={300} onClose={jest.fn()} open peek={80} pressToToggle side='top' translateOffset={sharedValue(0)}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      // A top panel's peek is its bottom 80px.
+      expect(panelPress().hitSlop).toEqual({ bottom: 0, height: 80 })
+    })
+
+    it('measures the peek across a right panel', () => {
+      renderDrawer(
+        <Drawer onClose={jest.fn()} open peek={60} pressToToggle side='right' translateOffset={sharedValue(0)} width={300}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      // A right panel's peek is its left 60px.
+      expect(panelPress().hitSlop).toEqual({ left: 0, width: 60 })
+    })
+
+    it('measures the peek from the far edge of a left panel', () => {
+      renderDrawer(
+        <Drawer onClose={jest.fn()} open peek={60} pressToToggle side='left' translateOffset={sharedValue(0)} width={300}>
+          <span>drawer content</span>
+        </Drawer>
+      )
+
+      // A left panel's peek is its right 60px.
+      expect(panelPress().hitSlop).toEqual({ right: 0, width: 60 })
+    })
+
+    describe('on web', () => {
+      const platform = Platform as { OS: string }
+      beforeEach(() => {
+        platform.OS = 'web'
+      })
+      afterEach(() => {
+        platform.OS = 'ios'
+      })
+
+      // The view the panel's gestures sit on, the one plain View marked collapsable={false}.
+      const panelGestureViewStyle = () => flattenStyle([...MockView.mock.calls].reverse().find((call) => call[0].collapsable === false)?.[0].style)
+
+      it('shows the pointer over a peeking panel, since a press anywhere on it opens it', () => {
+        renderDrawer(
+          <Drawer height={300} onClose={jest.fn()} open={false} peek={80} pressToToggle side='bottom' translateOffset={sharedValue(220)}>
+            <span>drawer content</span>
+          </Drawer>
+        )
+
+        expect(panelGestureViewStyle().cursor).toBe('pointer')
+      })
+
+      it('leaves the pointer to the content once the panel is open, and shows none without pressToToggle', () => {
+        const { rerender } = renderDrawer(
+          <Drawer height={300} onClose={jest.fn()} open peek={80} pressToToggle side='bottom' translateOffset={sharedValue(0)}>
+            <span>drawer content</span>
+          </Drawer>
+        )
+        expect(panelGestureViewStyle().cursor).toBeUndefined()
+
+        rerender(
+          <Drawer height={300} onClose={jest.fn()} open={false} peek={80} side='bottom' translateOffset={sharedValue(220)}>
+            <span>drawer content</span>
+          </Drawer>
+        )
+        expect(panelGestureViewStyle().cursor).toBeUndefined()
+      })
+    })
+  })
 })

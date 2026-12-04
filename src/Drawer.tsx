@@ -137,6 +137,19 @@ export type DrawerProps = {
   // the way commits and calls onOpen, and closing (onClose, the backdrop, the handle) comes back to
   // the peek rather than off screen.
   peek?: number
+  // With `pressToToggle`, how much of an open panel, in px from the edge nearest the open side (a bottom
+  // sheet's top), a press closes it from. Defaults to `peek`, the part that peeks at rest. Set it when
+  // `peek` takes in more than what should close the panel: a peek padded for the home indicator covers,
+  // once open, the top of whatever sits under the summary (a field, a button). 0 leaves only the handle.
+  peekPressSize?: number
+  // A press toggles the panel, as well as a drag: on the handle it opens a peeking panel or closes an
+  // open one, on a peeking panel it opens it, and on an open panel's peek (`peekPressSize`) it closes it.
+  // Opening calls onOpen and closing onClose, the same as a drag that commits. A drag still drags: a
+  // finger that moves 10px before it lifts is a drag, not a press. Off by default. A press anywhere on
+  // the peek is the panel's, so keep buttons out of it. Without a peek, only the handle's press works,
+  // closing the panel. On the web the pointer shows over the handle and a peeking panel; on an open one
+  // the content's peek should set its own (`cursor: 'pointer'`), as the drawer has no view over just it.
+  pressToToggle?: boolean
   side?: DrawerSide
   // Whether the handle strip's own visual pill graphic draws, independent of `dismissible`, which
   // controls the strip (and its drag-to-dismiss gesture) as a whole. false keeps the strip's hit area
@@ -156,7 +169,7 @@ export type DrawerProps = {
   zIndex?: number
 }
 
-export const Drawer = ({ backdropOpacity = 0.45, blockingBackdrop = true, blur, children, contentSize = false, dismissible = true, edgeInset = 0, height = 300, maxHeight, maxWidth, onClose, onClosed, onMeasure, onOpen, onOpened, open, panelShadow, peek = 0, side = 'left', showHandle = true, translateOffset: externalTranslateOffset, width = 300, zIndex = 50 }: DrawerProps) => {
+export const Drawer = ({ backdropOpacity = 0.45, blockingBackdrop = true, blur, children, contentSize = false, dismissible = true, edgeInset = 0, height = 300, maxHeight, maxWidth, onClose, onClosed, onMeasure, onOpen, onOpened, open, panelShadow, peek = 0, peekPressSize, pressToToggle = false, side = 'left', showHandle = true, translateOffset: externalTranslateOffset, width = 300, zIndex = 50 }: DrawerProps) => {
   const { colors } = useTheme()
   // Worklets below never get onClose itself: react-native-worklets holds a runOnJS target natively for as long as
   // the worklet lives, which pinned the whole drawer. They call the module-level callWorkletCallback by key.
@@ -507,12 +520,33 @@ export const Drawer = ({ backdropOpacity = 0.45, blockingBackdrop = true, blur, 
         if (!closing && !open) scheduleOnRN(callWorkletCallback, openKey)
       })
 
-  const handleGesture = withDragHandlers(makeAxisGesture())
+  // pressToToggle's press, on the handle or on the panel (the panel's only with a peek). Raced against
+  // the drag it shares a view with: the drag takes over once a finger has moved 10px, and a press is a
+  // finger that lifts before that. On an open panel the press only reaches as far as its peek, from
+  // the edge nearest the open side (a hit area measured from that edge): a touch anywhere else never
+  // reaches it, so it never takes the touch from the content there (on iOS a gesture that's recognized
+  // cancels the touches of the native views under it, a text field's among them). Failing the press
+  // once a touch landed outside the peek didn't do: on the web the press began afresh after it.
+  const pressSize = peekPressSize ?? peek
+  const peekArea = side === 'bottom' ? { top: 0, height: pressSize } : side === 'top' ? { bottom: 0, height: pressSize } : side === 'right' ? { left: 0, width: pressSize } : { right: 0, width: pressSize }
+  const makeTogglePress = (onPanel: boolean) => {
+    const press = Gesture.Tap()
+      .maxDistance(10)
+      .enabled(pressToToggle && (onPanel ? peeks : open || peeks))
+      .onEnd((_event, success) => {
+        'worklet'
+        if (success) scheduleOnRN(callWorkletCallback, open ? closeKey : openKey)
+      })
+    return onPanel && open ? press.hitSlop(peekArea) : press
+  }
+  const withTogglePress = <T extends ReturnType<typeof makeAxisGesture>>(drag: T, onPanel: boolean) => (pressToToggle ? Gesture.Race(drag, makeTogglePress(onPanel)) : drag)
+
+  const handleGesture = withTogglePress(withDragHandlers(makeAxisGesture()), false)
   // A peeking panel drags by its content as well as its handle, open or at the peek: what peeks is
   // what someone reaches for, as with a maps app's sheet. The pan only takes over once a finger has
   // moved 10px along the axis, so a tap still reaches the content (a summary that opens on a tap, a
   // button). Off without a peek, where content stays free of the panel's gestures as always.
-  const contentGesture = withDragHandlers(makeAxisGesture()).enabled(peeks)
+  const contentGesture = withTogglePress(withDragHandlers(makeAxisGesture()).enabled(peeks), true)
 
   // The whole strip along the closed-direction edge is grabbable, flush against it, not just the
   // small pill drawn inside it, so there's nothing precise to aim for. It spans the full length of
@@ -639,8 +673,12 @@ export const Drawer = ({ backdropOpacity = 0.45, blockingBackdrop = true, blur, 
           {peeks ? (
             <GestureDetector gesture={contentGesture}>
               {/* collapsable={false}: paint-free, so the native view flattener would otherwise remove it
-                  and leave the detector nothing to attach to (see the backdrop's tap-catcher). */}
-              <View collapsable={false} style={StyleSheet.absoluteFill}>
+                  and leave the detector nothing to attach to (see the backdrop's tap-catcher). With
+                  pressToToggle, a peeking panel is a button all over, so the web's pointer shows over it
+                  as over the handle (only the handle's strip did: the rest of the peek kept the arrow).
+                  Open, only the peek is, and there's no view of the drawer's own over just that part:
+                  the content marks it (a `cursor: 'pointer'` on its summary). */}
+              <View collapsable={false} style={[StyleSheet.absoluteFill, pressToToggle && !open ? webCursorStyle : null]}>
                 {contentSize ? <View style={contentClipStyle}>{fill}</View> : fill}
               </View>
             </GestureDetector>

@@ -55,6 +55,7 @@ class PanGestureBuilder {
 }
 
 type TapEvent = Record<string, never>
+type HitSlop = Partial<Record<'bottom' | 'height' | 'left' | 'right' | 'top' | 'width', number>>
 
 // A minimal stand-in for react-native-gesture-handler's chainable Gesture.Tap() builder - same
 // __getHandlers() escape hatch as PanGestureBuilder above, for specs that need to invoke onEnd
@@ -62,9 +63,14 @@ type TapEvent = Record<string, never>
 class TapGestureBuilder {
   private isEnabled = true
   private onEndHandler?: (event: TapEvent, success: boolean) => void
+  private hitArea?: HitSlop
 
   enabled(value: boolean) {
     this.isEnabled = value
+    return this
+  }
+
+  maxDistance() {
     return this
   }
 
@@ -73,13 +79,24 @@ class TapGestureBuilder {
     return this
   }
 
-  __getHandlers() {
-    return { enabled: this.isEnabled, onEnd: this.onEndHandler }
+  hitSlop(value: HitSlop) {
+    this.hitArea = value
+    return this
   }
+
+  __getHandlers() {
+    return { enabled: this.isEnabled, hitSlop: this.hitArea, onEnd: this.onEndHandler }
+  }
+}
+
+// Gesture.Race(): keeps the gestures it was given, in order, for specs to reach each one.
+class ComposedGesture {
+  constructor(readonly gestures: (PanGestureBuilder | TapGestureBuilder)[]) {}
 }
 
 export const Gesture = {
   Pan: () => new PanGestureBuilder(),
+  Race: (...gestures: (PanGestureBuilder | TapGestureBuilder)[]) => new ComposedGesture(gestures),
   Tap: () => new TapGestureBuilder()
 }
 

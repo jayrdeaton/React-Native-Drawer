@@ -57,6 +57,11 @@ export type CreateDrawerOptions = {
   // handle open, or calling open() (say from a tap on the peeking summary), opens it; closing comes
   // back to the peek. The edge swipe is off for a drawer with a peek: the peeking panel is the way in.
   peek?: number
+  // See Drawer's own peekPressSize doc: how much of the open panel a press closes it from, with
+  // pressToToggle. Defaults to `peek`.
+  peekPressSize?: number
+  // See Drawer's own pressToToggle doc: a press on the handle or the peek opens or closes the drawer.
+  pressToToggle?: boolean
   showHandle?: boolean
   side?: DrawerSide
   width?: DrawerDimension
@@ -89,6 +94,10 @@ export type DrawerInstanceProviderProps = {
   enabled?: boolean
   // Overrides the peek passed to createDrawer() (if any) for this mount.
   peek?: number
+  // Overrides the peekPressSize passed to createDrawer() (if any) for this mount.
+  peekPressSize?: number
+  // Overrides the pressToToggle passed to createDrawer() (if any) for this mount.
+  pressToToggle?: boolean
   // Overrides the showHandle passed to createDrawer() (if any) for this mount.
   showHandle?: boolean
   // Overrides the zIndex passed to createDrawer() (if any) for this mount.
@@ -104,7 +113,7 @@ const noop = () => {}
 
 // One call per drawer instance: each gets its own Context, so a left nav drawer and a right
 // settings drawer (say) stay fully independent without a stringly-typed id to keep them apart.
-export const createDrawer = ({ backdropOpacity: factoryBackdropOpacity, blockingBackdrop: factoryBlockingBackdrop, blur: factoryBlur, closeOnBackPress: factoryCloseOnBackPress, contentSize: factoryContentSize, dismissible: factoryDismissible, edgeInset = 0, height = 300, maxHeight, maxWidth, peek: factoryPeek, showHandle: factoryShowHandle, side = 'left', width = 300, zIndex: factoryZIndex }: CreateDrawerOptions = {}): CreateDrawerResult => {
+export const createDrawer = ({ backdropOpacity: factoryBackdropOpacity, blockingBackdrop: factoryBlockingBackdrop, blur: factoryBlur, closeOnBackPress: factoryCloseOnBackPress, contentSize: factoryContentSize, dismissible: factoryDismissible, edgeInset = 0, height = 300, maxHeight, maxWidth, peek: factoryPeek, peekPressSize: factoryPeekPressSize, pressToToggle: factoryPressToToggle, showHandle: factoryShowHandle, side = 'left', width = 300, zIndex: factoryZIndex }: CreateDrawerOptions = {}): CreateDrawerResult => {
   // Static, non-reactive stand-in for the default context value only (before any real Provider has
   // mounted) - same reasoning as the plain `noop` functions alongside it.
   const defaultExpandProgress = { value: 1 } as SharedValue<number>
@@ -114,7 +123,7 @@ export const createDrawer = ({ backdropOpacity: factoryBackdropOpacity, blocking
   const maxSize = vertical ? maxHeight : maxWidth
   const closeDirection = -getOpenDirection(side)
 
-  const DrawerInstanceProvider = ({ backdropOpacity: backdropOpacityOverride, blockingBackdrop: blockingBackdropOverride, blur: blurOverride, children, closeOnBackPress: closeOnBackPressOverride, content, contentSize: contentSizeOverride, dismissible: dismissibleOverride, enabled = true, peek: peekOverride, showHandle: showHandleOverride, zIndex: zIndexOverride }: DrawerInstanceProviderProps): JSX.Element => {
+  const DrawerInstanceProvider = ({ backdropOpacity: backdropOpacityOverride, blockingBackdrop: blockingBackdropOverride, blur: blurOverride, children, closeOnBackPress: closeOnBackPressOverride, content, contentSize: contentSizeOverride, dismissible: dismissibleOverride, enabled = true, peek: peekOverride, peekPressSize: peekPressSizeOverride, pressToToggle: pressToToggleOverride, showHandle: showHandleOverride, zIndex: zIndexOverride }: DrawerInstanceProviderProps): JSX.Element => {
     const peek = peekOverride ?? factoryPeek ?? 0
     const [isOpen, setIsOpen] = useState(false)
     // Starts in lockstep with isOpen (both false) and stays true past isOpen turning false, until
@@ -129,6 +138,8 @@ export const createDrawer = ({ backdropOpacity: factoryBackdropOpacity, blocking
     const contentSize = contentSizeOverride ?? factoryContentSize ?? false
     const dismissible = dismissibleOverride ?? factoryDismissible ?? true
     const showHandle = showHandleOverride ?? factoryShowHandle ?? true
+    const pressToToggle = pressToToggleOverride ?? factoryPressToToggle ?? false
+    const peekPressSize = peekPressSizeOverride ?? factoryPeekPressSize
     const zIndex = zIndexOverride ?? factoryZIndex ?? 50
 
     // Fed by Drawer's onMeasure, and forwarded (in place of the static option) to both Drawer and
@@ -191,7 +202,7 @@ export const createDrawer = ({ backdropOpacity: factoryBackdropOpacity, blocking
       <DrawerActionsContext.Provider value={actions}>
         {children}
         <DrawerEdgeSwipe edgeInset={edgeInset} enabled={enabled && !isOpen && peek <= 0} height={vertical ? effectiveSize : height} maxHeight={maxHeight} maxWidth={maxWidth} onOpen={open} side={side} translateOffset={translateOffset} width={vertical ? width : effectiveSize} />
-        <Drawer backdropOpacity={backdropOpacity} blockingBackdrop={blockingBackdrop} blur={blur} contentSize={contentSize} dismissible={dismissible} edgeInset={edgeInset} height={vertical ? effectiveSize : height} maxHeight={maxHeight} maxWidth={maxWidth} onClose={() => setIsOpen(false)} onClosed={() => setIsVisible(peek > 0)} onMeasure={setMeasuredSize} onOpen={open} open={isOpen} peek={peek} showHandle={showHandle} side={side} translateOffset={translateOffset} width={vertical ? width : effectiveSize} zIndex={zIndex}>
+        <Drawer backdropOpacity={backdropOpacity} blockingBackdrop={blockingBackdrop} blur={blur} contentSize={contentSize} dismissible={dismissible} edgeInset={edgeInset} height={vertical ? effectiveSize : height} maxHeight={maxHeight} maxWidth={maxWidth} onClose={() => setIsOpen(false)} onClosed={() => setIsVisible(peek > 0)} onMeasure={setMeasuredSize} onOpen={open} open={isOpen} peek={peek} peekPressSize={peekPressSize} pressToToggle={pressToToggle} showHandle={showHandle} side={side} translateOffset={translateOffset} width={vertical ? width : effectiveSize} zIndex={zIndex}>
           {content}
         </Drawer>
       </DrawerActionsContext.Provider>
